@@ -1,4 +1,4 @@
-# ResolveAI
+# Tixalith
 
 A support agent opens a ticket, checks the company's policy and approves a reply.
 This first milestone implements the ticket queue. The planned AI assistant will
@@ -31,7 +31,9 @@ Expect HTTP 201 and a new ID. Use GET /tickets to see the queue. Use the ID with
 GET, PUT or DELETE /tickets/{ticket_id}. PUT replaces the entire ticket.
 Valid statuses are open, in_progress and closed. GET /health checks process availability.
 
-SQLite stores tickets in resolveai.db in the working directory. Tests use temporary databases.
+New installations store tickets in `tixalith.db` in the working directory.
+If only the previous `resolveai.db` file exists, Tixalith keeps using it.
+Tests use temporary databases.
 Use synthetic tickets locally. The API has no authentication yet.
 
 ## Development
