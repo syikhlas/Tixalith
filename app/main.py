@@ -1,6 +1,7 @@
-"""ResolveAI's local ticket API. Use synthetic data only."""
+"""Tixalith's local ticket API. Use synthetic data only."""
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -18,8 +19,12 @@ class Ticket(TicketInput):
     id: int
 
 
-def create_app(database: str = "resolveai.db") -> FastAPI:
-    api = FastAPI(title="ResolveAI", version="0.1.0")
+def create_app(database: str | None = None) -> FastAPI:
+    if database is None:
+        database = "tixalith.db"
+        if not Path(database).exists() and Path("resolveai.db").is_file():
+            database = "resolveai.db"
+    api = FastAPI(title="Tixalith", version="0.1.0")
 
     def connect():
         db = sqlite3.connect(database)
