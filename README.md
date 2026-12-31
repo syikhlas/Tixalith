@@ -20,6 +20,27 @@ ownership. The original `tickets` table is preserved but hidden from this API.
 New tickets live in `org_tickets`. No automatic import runs. Verify ownership
 before transferring any records. Existing clients must now send bearer tokens.
 
+## Workspace
+
+The Docker image includes a React dashboard. After startup open
+[the workspace](http://127.0.0.1:8000). Choose **Create workspace** to become
+an admin, then **Invites** to create a reviewer invitation. Use **Join a team**
+in another tab. Add a PDF, DOCX or plain-text draft under **Knowledge**.
+The reviewer approves the extracted text before employees use **Ask**.
+Use **Refresh** to see new decisions. Tickets and audit history remain available
+to the appropriate roles. The UI shows the first page of each collection.
+
+POST /documents/upload accepts multipart fields file, document, topic, title,
+category and optional newline-separated questions. Uploads allow 5 MiB and
+32,000 extracted characters. Text PDFs are limited to 60 pages. DOCX extraction
+reads paragraphs from the document body. Images, OCR and page layout are not
+supported. Check text order before publication. Use trusted files only.
+
+See [private staging and model configuration](STAGING.md) for optional
+pgvector search with Ollama embeddings and OpenAI or Ollama reviewer drafts.
+Default setup requires no model credentials. Do not enable external processing
+without approval.
+
 ## Start with Docker Compose, PostgreSQL 16 and Redis
 
 Install Docker with Compose v2. Clone the repository and enter the project folder.
@@ -55,7 +76,7 @@ Changing the password in the environment does not rotate an initialized database
 
 ## Develop with SQLite on Windows
 
-Install Python 3.12. Open PowerShell in the repository root.
+Install Python 3.12. For the optional dashboard install Node 22 and run `npm ci` then `npm run build` in a POSIX shell or WSL. Open PowerShell in the repository root.
 
 ```powershell
 py -3.12 -m venv .venv

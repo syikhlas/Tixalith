@@ -1,9 +1,17 @@
+FROM node:22-slim AS ui
+WORKDIR /ui
+COPY package*.json ./
+RUN npm ci --ignore-scripts
+COPY index.html dashboard.css dashboard.jsx ./
+RUN npm run build
+
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home tixalith
 COPY app ./app
+COPY --from=ui /ui/app/static ./app/static
 COPY LICENSE .
 USER tixalith
 EXPOSE 8000

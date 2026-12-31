@@ -33,6 +33,7 @@ class Evidence(BaseModel):
     topic: str
     score: float
     exact: bool
+    similarity: float | None = None
 
 
 class Retrieval(BaseModel):
@@ -41,7 +42,7 @@ class Retrieval(BaseModel):
     citations: list[Evidence]
 
 
-def rank(question, category, sources):
+def rank(question, category, sources, similarities=None):
     """Weighted query coverage with a conservative same-topic disagreement rule."""
     query = terms(question)
     chunks = []
@@ -58,7 +59,10 @@ def rank(question, category, sources):
         overlap = query & words
         exact = n == 1 and any(normalize(question) == normalize(q) for q in row.questions)
         score = sum(weights[w] for w in overlap) / (sum(weights.values()) or 1)
-        hit = Evidence(version_id=row.id, document=row.document, title=row.title,
+        similarity = (similarities or {}).get((row.id, n))
+        if similarity is not None and not exact and similarity >= 0.55:
+            score = max(score, 0.35 * score + 0.65 * min(similarity, 1))
+        hit = Evidence(similarity=similarity, version_id=row.id, document=row.document, title=row.title,
                        version=row.version, paragraph=n, quote=text, topic=row.topic,
                        score=round(score, 4), exact=exact)
         old = best.get(row.id)
@@ -96,7 +100,15 @@ def generate_draft(question, citations):
     """Optional private Ollama generation for reviewer use only."""
     url = os.getenv("TIXALITH_OLLAMA_URL")
     model = os.getenv("TIXALITH_OLLAMA_MODEL")
-    if not (url and model and citations):
+    provider = os.getenv("TIXALITH_DRAFT_PROVIDER", "ollama")
+    if provider == "openai":
+        model = os.getenv("TIXALITH_OPENAI_MODEL")
+        key = os.getenv("OPENAI_API_KEY")
+        if not key:
+            return None
+    elif provider != "ollama" or not url:
+        return None
+    if not (model and citations):
         return None
     evidence = "\n".join(f"[{i}] {c.quote}" for i, c in enumerate(citations, 1))
     payload = {
@@ -109,10 +121,24 @@ def generate_draft(question, citations):
     }
     try:
         with httpx.Client(timeout=20, trust_env=False) as client:
-            result = client.post(url.rstrip("/") + "/api/generate", json=payload)
-            draft = Draft.model_validate_json(result.raise_for_status().json()["response"])
+            if provider == "openai":
+                schema = Draft.model_json_schema()
+                schema["additionalProperties"] = False
+                result = client.post("https://api.openai.com/v1/responses",
+                    headers={"Authorization": "Bearer " + key},
+                    json={"model": model, "store": False, "instructions": payload["system"],
+                          "input": payload["prompt"], "max_output_tokens": 800,
+                          "text": {"format": {"type": "json_schema", "name": "draft",
+                                              "strict": True, "schema": schema}}})
+                output = result.raise_for_status().json()["output"]
+                raw = next(c["text"] for item in output if item.get("type") == "message"
+                           for c in item["content"] if c.get("type") == "output_text")
+            else:
+                result = client.post(url.rstrip("/") + "/api/generate", json=payload)
+                raw = result.raise_for_status().json()["response"]
+            draft = Draft.model_validate_json(raw)
         if draft.source <= len(citations):
             return {"text": draft.answer, "version_id": citations[draft.source - 1].version_id}
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, StopIteration, AttributeError):
         pass
     return None

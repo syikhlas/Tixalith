@@ -6,3 +6,9 @@
 !app/*.py
 app/__pycache__/
 app/*.db*
+
+!package.json
+!package-lock.json
+!dashboard.css
+!dashboard.jsx
+!index.html
