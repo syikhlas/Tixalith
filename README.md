@@ -1,18 +1,26 @@
 # Tixalith
 
-Tixalith is a self-hosted support ticket API. Create a ticket, track its status and
-close it when the issue is resolved. Policy search and AI-assisted replies are planned.
+Tixalith is a self-hosted knowledge and workflow platform for technical teams.
+Employees ask questions against approved company documents. A reviewer handles
+uncertain answers, conflicting policies, onboarding, security and compliance
+requests. The original ticket API remains available.
 
-**Local preview.** Use synthetic data and keep the API on loopback. Registration
-is open. This preview has no email verification, login throttling, session
-revocation or password recovery. Do not expose it to public traffic.
+**Start with the [internal IT demo](WORKFLOW.md).** Follow a synthetic VPN access
+request through publication, citations, escalation and a policy update.
+The default workflow is extractive. Optional Ollama generation produces drafts
+for human review. No external AI account is required.
+
+**Local preview.** Use synthetic data on loopback. Registration is open. This
+preview lacks email verification, session revocation and password recovery.
+Reviewers can see all knowledge cases in their organization. Keep confidential
+material out of the demo. This is not a legal advice service.
 
 **Upgrade notice.** Back up the database first. Older tickets lack organization
 ownership. The original `tickets` table is preserved but hidden from this API.
 New tickets live in `org_tickets`. No automatic import runs. Verify ownership
 before transferring any records. Existing clients must now send bearer tokens.
 
-## Start with Docker Compose and PostgreSQL 16
+## Start with Docker Compose, PostgreSQL 16 and Redis
 
 Install Docker with Compose v2. Clone the repository and enter the project folder.
 
@@ -36,7 +44,7 @@ docker compose exec -T api python - < smoke_test.py
 
 The second command uses a POSIX shell. In PowerShell use
 `Get-Content -Raw smoke_test.py | docker compose exec -T api python -`.
-The check creates two test organizations and three accounts with random
+The ticket check creates two test organizations and three accounts with random
 credentials. It removes its ticket but leaves the disposable accounts in place.
 Run this only against a test database.
 
@@ -76,8 +84,8 @@ with a unique passphrase of 15 to 256 characters.
 2. Copy the `access_token` value into **Authorize**. Swagger adds the Bearer prefix.
    Tokens expire after 30 minutes. Sign in again to get a fresh one.
 3. Call `GET /auth/me` to verify your role and organization ID.
-4. As admin, call `POST /organizations/invites` with `{"role":"agent"}` or
-   `{"role":"viewer"}`. Share the code privately. Anyone holding it can use it
+4. As admin, call `POST /organizations/invites` with `{"role":"agent"}`, `{"role":"viewer"}` or
+   `{"role":"reviewer"}`. Share the code privately. Anyone holding it can use it
    once within one hour. The teammate registers with their own email, password
    and `invite` instead of `organization`.
 
@@ -90,6 +98,10 @@ The server looks up the account's current role and organization on every request
 | Admin | Yes | Yes | Yes | Yes |
 | Agent | Yes | Yes | No | No |
 | Viewer | Yes | No | No | No |
+| Reviewer | Yes | No | No | No |
+
+Knowledge permissions are separate. Admins and agents ingest drafts. Reviewers
+approve sources and resolve escalations. All roles can ask questions.
 
 Missing or invalid tokens return 401. Disallowed actions return 403. A ticket
 outside the caller's organization is unavailable and returns 404 for authorized
@@ -121,7 +133,7 @@ tables. Schema migrations are planned.
 
 ## Contributing
 
-See [the contribution guide](CONTRIBUTING.md). Next priorities are login throttling, account recovery and migrations, followed by retrieval with citations and Redis caching.
+See [the contribution guide](CONTRIBUTING.md). Next priorities are account recovery, schema migrations, private deployment controls and larger retrieval evaluations.
 
 ## License
 

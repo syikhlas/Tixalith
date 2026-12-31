@@ -64,21 +64,22 @@ class Registration(Credentials):
 
 class Invitation(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    role: Literal["agent", "viewer"]
+    role: Literal["agent", "viewer", "reviewer"]
 
 
 class Member(BaseModel):
     id: str
     email: str
     org_id: str
-    role: Literal["admin", "agent", "viewer"]
+    role: Literal["admin", "agent", "viewer", "reviewer"]
+    revision: str | None = Field(default=None, exclude=True)
 
 
 def digest(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def install_auth(api, engine):
+def install_auth(api, engine, cache, revisions):
     secret = os.getenv("TIXALITH_JWT_SECRET") or secrets.token_urlsafe(48)
     if len(secret.encode()) < 32:
         raise ValueError("TIXALITH_JWT_SECRET must contain at least 32 bytes")
@@ -90,7 +91,8 @@ def install_auth(api, engine):
         errors = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors})
 
-    @api.post("/auth/register", status_code=201)
+    @api.post("/auth/register", status_code=201,
+              dependencies=[Depends(cache.throttle("register", 10))])
     def register(data: Registration) -> Member:
         email = data.email.casefold()
         password_hash = hasher.hash(data.password.get_secret_value())
@@ -114,7 +116,7 @@ def install_auth(api, engine):
         except IntegrityError:
             raise HTTPException(409, "Account could not be registered") from None
 
-    @api.post("/auth/login")
+    @api.post("/auth/login", dependencies=[Depends(cache.throttle("login", 20))])
     def login(data: Credentials, response: Response):
         with engine.connect() as conn:
             row = conn.execute(select(users).where(users.c.email == data.email.casefold())).first()
@@ -141,8 +143,11 @@ def install_auth(api, engine):
         except jwt.InvalidTokenError:
             raise denied from None
         with engine.connect() as conn:
-            row = conn.execute(select(users.c.id, users.c.email, users.c.org_id, users.c.role)
-                               .where(users.c.id == claims["sub"])).mappings().first()
+            query = (select(users.c.id, users.c.email, users.c.org_id, users.c.role,
+                            revisions.c.revision)
+                     .outerjoin(revisions, users.c.org_id == revisions.c.org_id)
+                     .where(users.c.id == claims["sub"]))
+            row = conn.execute(query).mappings().first()
         if row is None:
             raise denied
         return Member(**row)

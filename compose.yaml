@@ -12,16 +12,29 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   api:
     build: .
     environment:
       TIXALITH_DB: postgres
+      TIXALITH_OLLAMA_URL: ${TIXALITH_OLLAMA_URL:-}
+      TIXALITH_OLLAMA_MODEL: ${TIXALITH_OLLAMA_MODEL:-}
+      TIXALITH_REDIS_URL: redis://redis:6379/0
       TIXALITH_JWT_SECRET: ${TIXALITH_JWT_SECRET:-}
       PGHOST: db
       PGDATABASE: tixalith
       PGUSER: tixalith
       PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     depends_on:
+      redis:
+        condition: service_healthy
       db:
         condition: service_healthy
     ports:

@@ -5,11 +5,13 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import Column, ForeignKey, Integer, Table, Text, URL, create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .auth import Member, install_auth, metadata
+from .cache import TicketCache, invalidate, revisions
+from .knowledge import install_knowledge
 
 
 class TicketInput(BaseModel):
@@ -52,16 +54,21 @@ def database_url(database: str | None) -> URL:
 def create_app(database: str | None = None) -> FastAPI:
     engine = create_engine(database_url(database), pool_pre_ping=True)
     metadata.create_all(engine)
+    cache = TicketCache()
+    item = TypeAdapter(Ticket)
+    page = TypeAdapter(list[Ticket])
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             yield
         finally:
+            cache.close()
             engine.dispose()
 
-    api = FastAPI(title="Tixalith", version="0.2.0", lifespan=lifespan)
-    current, require = install_auth(api, engine)
+    api = FastAPI(title="Tixalith", version="0.3.0", lifespan=lifespan)
+    current, require = install_auth(api, engine, cache, revisions)
+    install_knowledge(api, engine, cache, current, require)
     write = require("admin", "agent")
     admin = require("admin")
     fields = (tickets.c.id, tickets.c.subject, tickets.c.description, tickets.c.status)
@@ -92,32 +99,45 @@ def create_app(database: str | None = None) -> FastAPI:
     @api.post("/tickets", status_code=201)
     def create(ticket: TicketInput, member: Member = Depends(write)) -> Ticket:
         with engine.begin() as conn:
-            return one(conn.execute(tickets.insert().values(org_id=member.org_id, **ticket.model_dump()).returning(*fields)))
+            query = tickets.insert().values(org_id=member.org_id, **ticket.model_dump())
+            result = one(conn.execute(query.returning(*fields)))
+            invalidate(conn, member.org_id)
+            return result
 
     @api.get("/tickets")
-    def list_tickets(member: Member = Depends(current),
+    def list_tickets(response: Response, member: Member = Depends(current),
                      limit: int = Query(25, ge=1, le=100),
                      offset: int = Query(0, ge=0)) -> list[Ticket]:
-        query = select(*fields).where(tickets.c.org_id == member.org_id).order_by(tickets.c.id.desc()).limit(limit).offset(offset)
-        with engine.connect() as conn:
-            return [Ticket(**row) for row in conn.execute(query).mappings()]
+        def load():
+            query = (select(*fields).where(tickets.c.org_id == member.org_id)
+                     .order_by(tickets.c.id.desc()).limit(limit).offset(offset))
+            with engine.connect() as conn:
+                return [Ticket(**row) for row in conn.execute(query).mappings()]
+
+        return cache.read(member, f"page:{limit}:{offset}", response, page, load)
 
     @api.get("/tickets/{ticket_id}")
-    def get(ticket_id: int, member: Member = Depends(current)) -> Ticket:
-        with engine.connect() as conn:
-            return one(conn.execute(select(*fields).where(scoped(member, ticket_id))))
+    def get(ticket_id: int, response: Response, member: Member = Depends(current)) -> Ticket:
+        def load():
+            with engine.connect() as conn:
+                return one(conn.execute(select(*fields).where(scoped(member, ticket_id))))
+
+        return cache.read(member, f"item:{ticket_id}", response, item, load)
 
     @api.put("/tickets/{ticket_id}")
     def replace(ticket_id: int, ticket: TicketInput, member: Member = Depends(write)) -> Ticket:
         query = tickets.update().where(scoped(member, ticket_id)).values(**ticket.model_dump())
         with engine.begin() as conn:
-            return one(conn.execute(query.returning(*fields)))
+            result = one(conn.execute(query.returning(*fields)))
+            invalidate(conn, member.org_id)
+            return result
 
     @api.delete("/tickets/{ticket_id}", status_code=204)
     def delete(ticket_id: int, member: Member = Depends(admin)) -> Response:
         with engine.begin() as conn:
             if not conn.execute(tickets.delete().where(scoped(member, ticket_id))).rowcount:
                 raise HTTPException(404, "Ticket not found")
+            invalidate(conn, member.org_id)
         return Response(status_code=204)
 
     return api

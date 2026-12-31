@@ -22,5 +22,7 @@ jobs:
           docker compose up --build --wait --wait-timeout 120
       - name: Exercise ticket CRUD against PostgreSQL
         run: docker compose exec -T api python - < smoke_test.py
+      - name: Exercise knowledge retrieval, review and Redis invalidation
+        run: docker compose exec -T api python - < demo.py
       - if: always()
         run: docker compose down

@@ -25,6 +25,10 @@ def check():
         path = f"/tickets/{result['id']}"
         try:
             assert client.get(path).raise_for_status().json() == result
+            again = client.get(path).raise_for_status()
+            assert again.headers["X-Cache"] in ("HIT", "BYPASS")
+            assert client.get("/tickets").json() == [result]
+            assert client.get("/tickets?offset=1").json() == []
             assert client.get(path, headers=outsider).status_code == 404
             assert client.get("/tickets", headers=outsider).json() == []
             assert client.put(path, json=data, headers=outsider).status_code == 404
@@ -34,10 +38,11 @@ def check():
             data["status"] = "closed"
             client.put(path, json=data).raise_for_status()
             assert client.get(path).raise_for_status().json()["status"] == "closed"
-            client.get("/tickets?limit=1").raise_for_status()
+            assert client.get("/tickets").json()[0]["status"] == "closed"
         finally:
             client.delete(path).raise_for_status()
         assert client.get(path).status_code == 404
+        assert client.get("/tickets").json() == []
         print("Ticket API checks passed")
 
 
