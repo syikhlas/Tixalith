@@ -117,6 +117,10 @@ This baseline scans a small approved corpus per cache miss. Run
 top-1 fixture, missing answers, cross-tenant checks and a simulated model call.
 Use a separate company-specific evaluation set before extending the FAQ list.
 
+The [hybrid overlay](STAGING.md) adds semantic scoring. The preceding lexical
+rules describe the default setup. Optional OpenAI drafts require explicit
+provider selection and a server-side key.
+
 ## Optional local generation
 
 For an internal Ollama service with a model already installed, set

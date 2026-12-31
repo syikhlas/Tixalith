@@ -10,3 +10,8 @@ uploads/
 .vscode/
 .idea/
 .DS_Store
+
+node_modules/
+app/static/
+
+node_modules

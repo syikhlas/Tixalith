@@ -1,0 +1,11 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    volumes:
+      - vector_tickets:/var/lib/postgresql/data
+  api:
+    environment:
+      TIXALITH_EMBED_MODEL: ${TIXALITH_EMBED_MODEL:?Set an installed Ollama embedding model}
+      TIXALITH_OLLAMA_URL: ${TIXALITH_OLLAMA_URL:?Set the private Ollama service origin}
+volumes:
+  vector_tickets:

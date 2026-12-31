@@ -1,0 +1,13 @@
+{
+  "name": "tixalith",
+  "private": true,
+  "scripts": {
+    "build": "esbuild dashboard.jsx --bundle --minify --outfile=app/static/dashboard.js --legal-comments=linked && cp index.html dashboard.css app/static/"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.97.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
