@@ -3,9 +3,14 @@
 Tixalith is a self-hosted support ticket API. Create a ticket, track its status and
 close it when the issue is resolved. Policy search and AI-assisted replies are planned.
 
-**Local preview.** Use synthetic data only. Anyone who can reach this API can read,
-modify or delete tickets. Keep it off public networks until authentication and
-organization isolation are available.
+**Local preview.** Use synthetic data and keep the API on loopback. Registration
+is open. This preview has no email verification, login throttling, session
+revocation or password recovery. Do not expose it to public traffic.
+
+**Upgrade notice.** Back up the database first. Older tickets lack organization
+ownership. The original `tickets` table is preserved but hidden from this API.
+New tickets live in `org_tickets`. No automatic import runs. Verify ownership
+before transferring any records. Existing clients must now send bearer tokens.
 
 ## Start with Docker Compose and PostgreSQL 16
 
@@ -17,7 +22,12 @@ cd Tixalith
 ```
 
 Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to a unique random
-alphanumeric value before the first start. Keep this file private. Then run
+alphanumeric value before the first start. Keep this file private.
+For sessions that survive restarts set `TIXALITH_JWT_SECRET` to a separate random
+key generated with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+For local Python runs, export the key in the shell. Without it each process
+generates a fresh key, so use a single worker and sign in after restarting.
+The API rejects configured keys shorter than 32 bytes. Then run
 
 ```sh
 docker compose up --build --wait
@@ -26,7 +36,9 @@ docker compose exec -T api python - < smoke_test.py
 
 The second command uses a POSIX shell. In PowerShell use
 `Get-Content -Raw smoke_test.py | docker compose exec -T api python -`.
-The check creates, updates and removes one synthetic ticket.
+The check creates two test organizations and three accounts with random
+credentials. It removes its ticket but leaves the disposable accounts in place.
+Run this only against a test database.
 
 Open [the API docs](http://127.0.0.1:8000/docs). The API binds to loopback on
 port 8000. PostgreSQL stays inside the Compose network. Stop with
@@ -45,6 +57,43 @@ py -3.12 -m venv .venv
 ```
 
 On Linux or macOS use python3.12 to create the environment and .venv/bin/python for the remaining commands.
+
+## Sign in and invite teammates
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) and choose **Try it out** under
+`POST /auth/register`. Send only these fields, replacing the example password
+with a unique passphrase of 15 to 256 characters.
+
+```json
+{
+  "email": "owner@example.com",
+  "password": "replace with a unique passphrase",
+  "organization": "Demo Shop"
+}
+```
+
+1. Use `POST /auth/login` with just the same email and password.
+2. Copy the `access_token` value into **Authorize**. Swagger adds the Bearer prefix.
+   Tokens expire after 30 minutes. Sign in again to get a fresh one.
+3. Call `GET /auth/me` to verify your role and organization ID.
+4. As admin, call `POST /organizations/invites` with `{"role":"agent"}` or
+   `{"role":"viewer"}`. Share the code privately. Anyone holding it can use it
+   once within one hour. The teammate registers with their own email, password
+   and `invite` instead of `organization`.
+
+Each account belongs to one organization. Emails are unique across accounts.
+Registering with the same organization name creates an independent organization.
+The server looks up the account's current role and organization on every request.
+
+| Role | View tickets | Create and edit | Delete | Invite |
+| --- | --- | --- | --- | --- |
+| Admin | Yes | Yes | Yes | Yes |
+| Agent | Yes | Yes | No | No |
+| Viewer | Yes | No | No | No |
+
+Missing or invalid tokens return 401. Disallowed actions return 403. A ticket
+outside the caller's organization is unavailable and returns 404 for authorized
+operations. Health and readiness checks remain public.
 
 ## Try a ticket
 
@@ -72,9 +121,7 @@ tables. Schema migrations are planned.
 
 ## Contributing
 
-See [the contribution guide](CONTRIBUTING.md). Next priorities are authentication,
-organization access controls and migrations, followed by retrieval with citations
-and Redis caching.
+See [the contribution guide](CONTRIBUTING.md). Next priorities are login throttling, account recovery and migrations, followed by retrieval with citations and Redis caching.
 
 ## License
 

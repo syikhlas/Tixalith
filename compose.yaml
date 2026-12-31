@@ -16,6 +16,7 @@ services:
     build: .
     environment:
       TIXALITH_DB: postgres
+      TIXALITH_JWT_SECRET: ${TIXALITH_JWT_SECRET:-}
       PGHOST: db
       PGDATABASE: tixalith
       PGUSER: tixalith
