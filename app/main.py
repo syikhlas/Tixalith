@@ -4,10 +4,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Column, Integer, MetaData, Table, Text, URL, create_engine, select
+from sqlalchemy import Column, ForeignKey, Integer, Table, Text, URL, create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
+
+from .auth import Member, install_auth, metadata
 
 
 class TicketInput(BaseModel):
@@ -21,9 +23,9 @@ class Ticket(TicketInput):
     id: int
 
 
-metadata = MetaData()
 tickets = Table(
-    "tickets", metadata,
+    "org_tickets", metadata,
+    Column("org_id", ForeignKey("organizations.id"), nullable=False, index=True),
     Column("id", Integer, primary_key=True),
     Column("subject", Text, nullable=False),
     Column("description", Text, nullable=False),
@@ -58,7 +60,15 @@ def create_app(database: str | None = None) -> FastAPI:
         finally:
             engine.dispose()
 
-    api = FastAPI(title="Tixalith", version="0.1.0", lifespan=lifespan)
+    api = FastAPI(title="Tixalith", version="0.2.0", lifespan=lifespan)
+    current, require = install_auth(api, engine)
+    write = require("admin", "agent")
+    admin = require("admin")
+    fields = (tickets.c.id, tickets.c.subject, tickets.c.description, tickets.c.status)
+
+    def scoped(member, ticket_id):
+        return (tickets.c.org_id == member.org_id) & (tickets.c.id == ticket_id)
+
 
     def one(result):
         row = result.mappings().one_or_none()
@@ -80,32 +90,33 @@ def create_app(database: str | None = None) -> FastAPI:
         return {"status": "ready"}
 
     @api.post("/tickets", status_code=201)
-    def create(ticket: TicketInput) -> Ticket:
+    def create(ticket: TicketInput, member: Member = Depends(write)) -> Ticket:
         with engine.begin() as conn:
-            return one(conn.execute(tickets.insert().values(**ticket.model_dump()).returning(tickets)))
+            return one(conn.execute(tickets.insert().values(org_id=member.org_id, **ticket.model_dump()).returning(*fields)))
 
     @api.get("/tickets")
-    def list_tickets(limit: int = Query(25, ge=1, le=100),
+    def list_tickets(member: Member = Depends(current),
+                     limit: int = Query(25, ge=1, le=100),
                      offset: int = Query(0, ge=0)) -> list[Ticket]:
-        query = select(tickets).order_by(tickets.c.id.desc()).limit(limit).offset(offset)
+        query = select(*fields).where(tickets.c.org_id == member.org_id).order_by(tickets.c.id.desc()).limit(limit).offset(offset)
         with engine.connect() as conn:
             return [Ticket(**row) for row in conn.execute(query).mappings()]
 
     @api.get("/tickets/{ticket_id}")
-    def get(ticket_id: int) -> Ticket:
+    def get(ticket_id: int, member: Member = Depends(current)) -> Ticket:
         with engine.connect() as conn:
-            return one(conn.execute(select(tickets).where(tickets.c.id == ticket_id)))
+            return one(conn.execute(select(*fields).where(scoped(member, ticket_id))))
 
     @api.put("/tickets/{ticket_id}")
-    def replace(ticket_id: int, ticket: TicketInput) -> Ticket:
-        query = tickets.update().where(tickets.c.id == ticket_id).values(**ticket.model_dump())
+    def replace(ticket_id: int, ticket: TicketInput, member: Member = Depends(write)) -> Ticket:
+        query = tickets.update().where(scoped(member, ticket_id)).values(**ticket.model_dump())
         with engine.begin() as conn:
-            return one(conn.execute(query.returning(tickets)))
+            return one(conn.execute(query.returning(*fields)))
 
     @api.delete("/tickets/{ticket_id}", status_code=204)
-    def delete(ticket_id: int) -> Response:
+    def delete(ticket_id: int, member: Member = Depends(admin)) -> Response:
         with engine.begin() as conn:
-            if not conn.execute(tickets.delete().where(tickets.c.id == ticket_id)).rowcount:
+            if not conn.execute(tickets.delete().where(scoped(member, ticket_id))).rowcount:
                 raise HTTPException(404, "Ticket not found")
         return Response(status_code=204)
 
