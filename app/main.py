@@ -12,6 +12,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from .auth import Member, install_auth, metadata
 from .cache import TicketCache, invalidate, revisions
 from .knowledge import install_knowledge
+from .semantic import setup
+from fastapi.staticfiles import StaticFiles
 
 
 class TicketInput(BaseModel):
@@ -54,6 +56,7 @@ def database_url(database: str | None) -> URL:
 def create_app(database: str | None = None) -> FastAPI:
     engine = create_engine(database_url(database), pool_pre_ping=True)
     metadata.create_all(engine)
+    setup(engine)
     cache = TicketCache()
     item = TypeAdapter(Ticket)
     page = TypeAdapter(list[Ticket])
@@ -66,7 +69,7 @@ def create_app(database: str | None = None) -> FastAPI:
             cache.close()
             engine.dispose()
 
-    api = FastAPI(title="Tixalith", version="0.3.0", lifespan=lifespan)
+    api = FastAPI(title="Tixalith", version="0.4.0", lifespan=lifespan)
     current, require = install_auth(api, engine, cache, revisions)
     install_knowledge(api, engine, cache, current, require)
     write = require("admin", "agent")
@@ -140,4 +143,7 @@ def create_app(database: str | None = None) -> FastAPI:
             invalidate(conn, member.org_id)
         return Response(status_code=204)
 
+    assets = Path(__file__).with_name("static")
+    if (assets / "index.html").is_file():
+        api.mount("/", StaticFiles(directory=assets, html=True), name="dashboard")
     return api

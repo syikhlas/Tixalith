@@ -4,11 +4,13 @@ import time
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import Depends, HTTPException, Query, Response
+from fastapi import Depends, HTTPException, Query, Response, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, Column, ForeignKey, Integer, Table, Text, UniqueConstraint, func, select
 from sqlalchemy.exc import IntegrityError
 
+from . import semantic
+from .imports import extract
 from .auth import Member, metadata, organizations
 from .retrieval import RISK, generate_draft, rank
 
@@ -130,6 +132,27 @@ def install_knowledge(api, engine, cache, current, require):
             raise HTTPException(409, "Concurrent version change. Retry.") from None
         return values
 
+    @api.post("/documents/upload", status_code=201)
+    def upload(file: UploadFile, document: str = Form(...), title: str = Form(...),
+               topic: str = Form(...), category: Category = Form(...),
+               questions: str = Form(""), member: Member = Depends(editor)):
+        body = extract(file)
+        try:
+            data = Document(document=document, topic=topic, title=title, category=category,
+                            body=body, questions=[q for q in questions.splitlines() if q.strip()])
+        except ValueError:
+            raise HTTPException(422, "Check the document slug, topic, title and FAQ lengths") from None
+        return ingest(data, member)
+
+    @api.get("/cases")
+    def my_cases(member: Member = Depends(current)):
+        with engine.connect() as conn:
+            stamp, _ = snapshot(conn, member.org_id)
+            rows = conn.execute(select(cases).where(cases.c.org_id == member.org_id,
+                cases.c.requester == member.id).order_by(cases.c.created.desc(), cases.c.id).limit(50))
+            return [dict(public_case(row, stamp), question=row["question"], created=row["created"])
+                    for row in rows.mappings()]
+
     @api.get("/documents")
     def versions(member: Member = Depends(staff), limit: int = Query(50, ge=1, le=100),
                  offset: int = Query(0, ge=0)):
@@ -169,16 +192,17 @@ def install_knowledge(api, engine, cache, current, require):
         if category not in RESTRICTED and RISK.search(data.question):
             category = "compliance"
         categories = sorted(RESTRICTED) if category in RESTRICTED else [category]
-        with engine.connect() as conn:
+        with engine.begin() as conn:
             stamp, ids = snapshot(conn, org)
 
             def load():
                 rows = conn.execute(select(documents).where(
                     documents.c.org_id == org, documents.c.id.in_(ids),
-                    documents.c.category.in_(categories), documents.c.status == "approved"))
-                return rank(data.question, category, rows)
+                    documents.c.category.in_(categories), documents.c.status == "approved")).all()
+                scores = {} if category in RESTRICTED else semantic.search(conn, org, rows, data.question)
+                return rank(data.question, category, rows, scores)
 
-            result = cache.evidence(org, stamp, category, data.question, response, load)
+            result = cache.evidence(org, stamp + ":" + semantic.model(), category, data.question, response, load)
         auto = result.reason == "approved_match"
         draft = None
         if (category in ("it", "support") and result.reason == "review_required"
