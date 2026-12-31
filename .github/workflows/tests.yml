@@ -19,10 +19,15 @@ jobs:
       - name: Start PostgreSQL and the API
         run: |
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+          sed -i 's|postgres:16-alpine|pgvector/pgvector:pg16|' compose.yaml
           docker compose up --build --wait --wait-timeout 120
       - name: Exercise ticket CRUD against PostgreSQL
         run: docker compose exec -T api python - < smoke_test.py
       - name: Exercise knowledge retrieval, review and Redis invalidation
         run: docker compose exec -T api python - < demo.py
+      - name: Check dashboard and PostgreSQL vector queries
+        run: |
+          curl -fsS http://localhost:8000/ | grep "Tixalith"
+          docker compose exec -T api python - < vector_check.py
       - if: always()
         run: docker compose down
