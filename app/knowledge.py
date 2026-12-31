@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from . import semantic
 from .imports import extract
 from .auth import Member, metadata, organizations
-from .retrieval import RISK, generate_draft, rank
+from .retrieval import RISK, generate_draft, rank, supported
 
 Category = Literal["support", "it", "onboarding", "policy", "security", "legal", "compliance"]
 RESTRICTED = {"legal", "compliance"}
@@ -202,7 +202,7 @@ def install_knowledge(api, engine, cache, current, require):
                 scores = {} if category in RESTRICTED else semantic.search(conn, org, rows, data.question)
                 return rank(data.question, category, rows, scores)
 
-            result = cache.evidence(org, stamp + ":" + semantic.model(), category, data.question, response, load)
+            result = cache.evidence(org, stamp + ":rank2:" + semantic.model(), category, data.question, response, load)
         auto = result.reason == "approved_match"
         draft = None
         if (category in ("it", "support") and result.reason == "review_required"
@@ -230,6 +230,27 @@ def install_knowledge(api, engine, cache, current, require):
             if member.id != row["requester"] and member.role != "reviewer":
                 raise HTTPException(404, "Record not found")
             return public_case(row, snapshot(conn, member.org_id)[0])
+
+    @api.get("/reviews/metrics")
+    def metrics(member: Member = Depends(reviewer)):
+        # Aggregate in SQL across the whole organization, including older pages.
+        status, reason, reviewer_id = cases.c.status, cases.c.reason, cases.c.reviewer
+        reviewed = reviewer_id.is_not(None)
+        query = (select(status, reason, reviewed, func.count(), func.min(cases.c.created))
+                 .where(cases.c.org_id == member.org_id)
+                 .group_by(status, reason, reviewed))
+        totals = dict(pending=0, approved=0, rejected=0, automatic=0)
+        reasons = {}
+        oldest = None
+        with engine.connect() as conn:
+            for state, cause, human, count, first in conn.execute(query):
+                if state == "pending":
+                    reasons[cause] = count + reasons.get(cause, 0)
+                    oldest = first if oldest is None else min(first, oldest)
+                if state == "answered":
+                    state = "approved" if human else "automatic"
+                totals[state] += count
+        return dict(**totals, reasons=reasons, oldest=oldest)
 
     @api.get("/reviews")
     def queue(member: Member = Depends(reviewer), limit: int = Query(25, ge=1, le=100),
@@ -263,6 +284,8 @@ def install_knowledge(api, engine, cache, current, require):
                     draft = row["draft"]
                     if row["category"] not in ("it", "support") or not draft or draft["version_id"] != data.version_id:
                         raise HTTPException(422, "No eligible draft")
+                    if not supported(draft["text"], cite["quote"]):
+                        raise HTTPException(422, "Draft differs from the approved passage")
                     answer = draft["text"]
                 changes.update(answer=answer, citations=[cite], status="answered")
             changed = conn.execute(cases.update().where(cases.c.org_id == member.org_id,
