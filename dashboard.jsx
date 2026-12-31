@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChartColumn,
   Layers,
   MessageSquareText,
   BookOpen,
@@ -33,6 +34,7 @@ const names = {
   Ask: MessageSquareText,
   Knowledge: BookOpen,
   Reviews: ClipboardCheck,
+  Insights: ChartColumn,
   Tickets: Ticket,
   Invites: UserPlus,
   Audit: History,
@@ -420,6 +422,33 @@ function Library({ items, send, user }) {
     </>
   );
 }
+function Insights({ stats }) {
+  const reasons = Object.entries(stats.reasons).sort((a, b) => b[1] - a[1]);
+  return (
+    <>
+      <p>All cases in your organization, including historical decisions.</p>
+      <div style={{display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(145px,1fr))", gap: 12}}>
+        {Object.entries({pending: "Pending", approved: "Human approved", rejected: "Rejected", automatic: "Automatic"}).map(([key, label]) => (
+          <article key={key}>
+            <small>{label}</small>
+            <strong style={{fontSize: 30, color: "var(--green)"}}>{stats[key]}</strong>
+          </article>
+        ))}
+      </div>
+      <article>
+        <h3>Why cases need review</h3>
+        {stats.oldest ? <p>Oldest open case since {new Date(stats.oldest * 1000).toLocaleString()}</p> : <p>The queue is clear.</p>}
+        {reasons.map(([reason, count]) => (
+          <div key={reason}>
+            <div className="row"><span>{nice(reason)}</span><b>{count} of {stats.pending}</b></div>
+            <progress aria-label={nice(reason)} style={{width: "100%", accentColor: "var(--green)"}} value={count} max={stats.pending} />
+          </div>
+        ))}
+      </article>
+    </>
+  );
+}
+
 function Review({ item: i, send, user }) {
   const [source, set] = useState(i.citations[0]?.version_id || "");
   return (
@@ -500,13 +529,14 @@ function Workspace({ session, exit }) {
     Ask: "/cases",
     Knowledge: "/documents",
     Reviews: "/reviews",
+    Insights: "/reviews/metrics",
     Audit: "/audit",
     Tickets: "/tickets",
   };
   const pages = [
     "Ask",
     ...(role === "viewer" ? [] : ["Knowledge"]),
-    ...(role === "reviewer" ? ["Reviews"] : []),
+    ...(role === "reviewer" ? ["Reviews", "Insights"] : []),
     "Tickets",
     ...(role === "admin" ? ["Invites"] : []),
     ...(["admin", "reviewer"].includes(role) ? ["Audit"] : []),
@@ -590,6 +620,7 @@ function Workspace({ session, exit }) {
           {page === "Knowledge" && (
             <Library items={rows} send={send} user={user} />
           )}
+          {page === "Insights" && rows.reasons && <Insights stats={rows} />}
           {page === "Reviews" &&
             rows.map((i) => (
               <Review item={i} key={i.id} send={send} user={user} />
@@ -696,7 +727,7 @@ function Workspace({ session, exit }) {
                 <pre>{JSON.stringify(i.details, null, 2)}</pre>
               </details>
             ))}
-          {!busy && !rows.length && !["Ask", "Invites"].includes(page) && (
+          {!busy && !rows.length && !["Ask", "Invites", "Insights"].includes(page) && (
             <div className="empty">No records to display.</div>
           )}
         </section>
