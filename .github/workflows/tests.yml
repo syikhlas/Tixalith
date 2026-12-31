@@ -12,3 +12,15 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start PostgreSQL and the API
+        run: |
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+          docker compose up --build --wait --wait-timeout 120
+      - name: Exercise ticket CRUD against PostgreSQL
+        run: docker compose exec -T api python - < smoke_test.py
+      - if: always()
+        run: docker compose down
