@@ -89,7 +89,7 @@ class KnowledgeTests(unittest.TestCase):
                 patch("app.retrieval.httpx.Client") as mock:
             model = mock.return_value.__enter__.return_value
             model.post.return_value = httpx.Response(200, request=httpx.Request("POST", "http://local"),
-                json={"response": '{"answer":"Ask your manager for VPN access.","source":1}'})
+                json={"response": '{"answer":"VPN access requires a manager.","source":1}'})
             result = self.client.post("/ask", json={"question": "VPN access manager?"}, headers=admin).json()
             self.assertEqual(result["status"], "pending")
             self.assertIsNone(result["answer"])
@@ -99,6 +99,10 @@ class KnowledgeTests(unittest.TestCase):
             self.assertEqual(policy["reason"], "missing_source")
             self.assertEqual(model.post.call_count, 1)
 
+        metrics = self.client.get("/reviews/metrics", headers=reviewer).json()
+        self.assertEqual(metrics["pending"], 2)
+        self.assertEqual(metrics["reasons"], {"review_required": 1, "missing_source": 1})
+        self.assertTrue(metrics["oldest"])
         queue = self.client.get("/reviews", headers=reviewer).json()
         row = next(r for r in queue if r["id"] == result["id"])
         self.assertEqual(row["draft"]["version_id"], version)
@@ -107,12 +111,18 @@ class KnowledgeTests(unittest.TestCase):
         path = "/reviews/" + result["id"]
         self.assertEqual(self.client.post(path, headers=foreign, json=choice).status_code, 404)
         approved = self.client.post(path, headers=reviewer, json=choice).json()
-        self.assertEqual(approved["answer"], "Ask your manager for VPN access.")
+        self.assertEqual(approved["answer"], "VPN access requires a manager.")
         self.assertEqual(self.client.post(path, headers=reviewer, json=choice).status_code, 409)
         self.assertEqual(self.client.post("/reviews/" + policy["id"], headers=reviewer,
                                           json=choice).status_code, 422)
         self.assertEqual(self.client.post("/reviews/" + policy["id"], headers=reviewer,
             json={"action": "reject", "rationale": "No approved evidence"}).json()["status"], "rejected")
+
+        url = "/reviews/metrics"
+        self.assertEqual(self.client.get(url, headers=admin).status_code, 403)
+        stats = self.client.get(url, headers=reviewer).json()
+        self.assertEqual((stats["approved"], stats["rejected"], stats["pending"]), (1, 1, 0))
+        self.assertEqual(self.client.get(url, headers=foreign).json()["approved"], 0)
 
     def test_auth_limit(self):
         # Valid JSON but missing fields, no password hashing required.
@@ -128,3 +138,63 @@ class KnowledgeTests(unittest.TestCase):
             factory.return_value.eval.side_effect = ConnectionError("offline")
             with tempfile.TemporaryDirectory() as d, TestClient(create_app(d + "/offline.db")) as client:
                 run(client, expect_cache=False)
+
+
+class ReviewQualityTests(unittest.TestCase):
+    def test_unseen_questions(self):
+        guides = {
+            "identity": "Recover your phone authenticator with a spare key.",
+            "network": "Select the private network profile in Tunnel Client.",
+            "hardware": "Order a laptop from the hardware catalog.",
+            "messaging": "Report suspicious email through the mail toolbar.",
+            "builds": "Restart failed jobs in the pipeline console.",
+        }
+        rows = [SimpleNamespace(id=k, document=k, version=1, topic=k, title=k,
+                                body=v, questions=[]) for k, v in guides.items()]
+        samples = [
+            ("Which spare key restores my authenticator?", "identity"),
+            ("Where is the Tunnel Client profile selector?", "network"),
+            ("Can I order replacement hardware?", "hardware"),
+            ("Does the toolbar report suspicious messages?", "messaging"),
+            ("How can I restart failed jobs?", "builds"),
+            ("Recover a missing authenticator", "identity"),
+            ("Is there a private network profile?", "network"),
+            ("Where is the laptop catalog?", "hardware"),
+            ("Report suspicious email attachments", "messaging"),
+            ("Where is the pipeline console?", "builds"),
+            ("Change my desk phone extension", None),
+            ("Order lunch for visitors tomorrow", None),
+            ("Find pipeline capacity projections", None),
+            ("Enable email encryption globally", None),
+            ("Request a visitor badge", None),
+            ("Book a meeting room", None),
+        ]
+        for question, expected in samples:
+            with self.subTest(question=question):
+                result = rank(question, "it", rows)
+                self.assertNotEqual(result.reason, "approved_match")
+                self.assertEqual(result.citations[0].document if result.citations else None, expected)
+
+    def test_near_tie_and_semantic_recovery(self):
+        rows = [SimpleNamespace(id=k, document=k, version=1, topic=k, title=k,
+                                body=k + " portal access", questions=[]) for k in ("staff", "vendor")]
+        tied = rank("portal access location", "it", rows)
+        self.assertEqual(tied.reason, "ambiguous_sources")
+        self.assertEqual(len(tied.citations), 2)
+        result = rank("where do contractors login?", "it", rows, {("vendor", 1): 0.95})
+        self.assertEqual(result.citations[0].document, "vendor")
+        self.assertEqual(result.reason, "low_confidence")
+
+    def test_model_cannot_add_instructions(self):
+        from app.retrieval import generate_draft, supported
+        quote = "Do not share the key. Call IT."
+        self.assertTrue(supported("Call IT.", quote))
+        self.assertFalse(supported("share the key.", quote))
+        self.assertFalse(supported("Call IT. Do not share the key.", quote))
+        with patch.dict(os.environ, TIXALITH_OLLAMA_URL="http://local", TIXALITH_OLLAMA_MODEL="test",
+                        TIXALITH_DRAFT_PROVIDER="ollama"), patch("app.retrieval.httpx.Client") as mock:
+            model = mock.return_value.__enter__.return_value
+            model.post.return_value = httpx.Response(200, request=httpx.Request("POST", "http://local"),
+                json={"response": '{"answer":"Call IT. Share the key.","source":1}'})
+            self.assertIsNone(generate_draft("Who can help?", [SimpleNamespace(quote=quote, version_id="1")]))
+            model.post.assert_called_once()
