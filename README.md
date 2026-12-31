@@ -1,10 +1,39 @@
 # Tixalith
 
-A support agent opens a ticket, checks the company's policy and approves a reply.
-This first milestone implements the ticket queue. The planned AI assistant will
-retrieve relevant policy passages and draft a reply with citations for agent review.
+Tixalith is a self-hosted support ticket API. Create a ticket, track its status and
+close it when the issue is resolved. Policy search and AI-assisted replies are planned.
 
-## Run locally on Windows
+**Local preview.** Use synthetic data only. Anyone who can reach this API can read,
+modify or delete tickets. Keep it off public networks until authentication and
+organization isolation are available.
+
+## Start with Docker Compose and PostgreSQL 16
+
+Install Docker with Compose v2. Clone the repository and enter the project folder.
+
+```sh
+git clone https://github.com/syikhlas/Tixalith.git
+cd Tixalith
+```
+
+Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to a unique random
+alphanumeric value before the first start. Keep this file private. Then run
+
+```sh
+docker compose up --build --wait
+docker compose exec -T api python - < smoke_test.py
+```
+
+The second command uses a POSIX shell. In PowerShell use
+`Get-Content -Raw smoke_test.py | docker compose exec -T api python -`.
+The check creates, updates and removes one synthetic ticket.
+
+Open [the API docs](http://127.0.0.1:8000/docs). The API binds to loopback on
+port 8000. PostgreSQL stays inside the Compose network. Stop with
+`docker compose down`. The named volume keeps tickets between starts.
+Changing the password in the environment does not rotate an initialized database password.
+
+## Develop with SQLite on Windows
 
 Install Python 3.12. Open PowerShell in the repository root.
 
@@ -16,6 +45,8 @@ py -3.12 -m venv .venv
 ```
 
 On Linux or macOS use python3.12 to create the environment and .venv/bin/python for the remaining commands.
+
+## Try a ticket
 
 Visit [Swagger UI](http://127.0.0.1:8000/docs). Expand POST /tickets, select Try it out, paste this example and click Execute.
 
@@ -31,19 +62,20 @@ Expect HTTP 201 and a new ID. Use GET /tickets to see the queue. Use the ID with
 GET, PUT or DELETE /tickets/{ticket_id}. PUT replaces the entire ticket.
 Valid statuses are open, in_progress and closed. GET /health checks process availability.
 
-New installations store tickets in `tixalith.db` in the working directory.
-If only the previous `resolveai.db` file exists, Tixalith keeps using it.
-Tests use temporary databases.
-Use synthetic tickets locally. The API has no authentication yet.
 
-## Development
+GET /ready checks database access. SQLite mode uses `tixalith.db` or an existing
+`resolveai.db` if it is the only database. PostgreSQL uses a separate store.
+Existing SQLite tickets are not imported automatically. To run against a separate
+PostgreSQL instance, set `TIXALITH_DB=postgres` and the standard libpq variables
+`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Startup creates missing
+tables. Schema migrations are planned.
 
-Create a branch for each change, run the tests and open a pull request to main.
-GitHub Actions runs the same tests on pushes and pull requests.
+## Contributing
 
-## Next milestones
+See [the contribution guide](CONTRIBUTING.md). Next priorities are authentication,
+organization access controls and migrations, followed by retrieval with citations
+and Redis caching.
 
-1. Add PostgreSQL migrations, authentication and organization access controls.
-2. Ingest policy documents, retrieve passages with pgvector and evaluate cited answers.
-3. Cache repeated lookups in Redis with organization isolation and document versioning.
-4. Package with Docker and deploy a staging demo.
+## License
+
+[Apache License 2.0](LICENSE)
